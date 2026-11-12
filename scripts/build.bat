@@ -14,8 +14,8 @@ if errorlevel 1 (
 )
 
 echo 开始打包主程序...
+REM BaiduPCS-Go.exe 不打入包内：运行时通过 .env 的 BAIDUPCS_GO_PATH 按绝对路径调用，打包反而多塞 14MB
 pyinstaller --onefile --name baidu-download ^
-    --add-data "BaiduPCS-Go.exe;." ^
     --hidden-import paramiko ^
     --hidden-import pymysql ^
     --hidden-import dotenv ^

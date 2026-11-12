@@ -118,6 +118,83 @@ class BaiduClient:
             logger.error(f"Command chain failed: {e}")
             raise
 
+    # ===== 转存失败检测与重试 =====
+    # BaiduPCS-Go 转存失败时进程退出码仍为 0（失败仅打印到 stdout），
+    # 因此必须解析输出文本判断成败，不能只看 returncode。
+    TRANSFER_SUCCESS_MARK = '分享链接转存到网盘成功'
+    TRANSFER_FAIL_MARK = '分享链接转存到网盘失败'
+
+    # 确定性失败特征：重试无意义（提取码/链接错、分享失效、目标重复、账号转存限额）
+    TRANSFER_FATAL_PATTERNS = (
+        '提取码错误', '提取码非法', '链接地址或提取码非法',
+        '分享链接已失效', '页面不存在',
+        '文件重复',
+        '转存数超限', '转存上限',
+    )
+    # 瞬时性失败特征：风控/限流/未知 errno，退避后重试有意义
+    TRANSFER_RETRYABLE_HINTS = ('获取分享项元数据错误', '已触发验证', '请确认登录参数中已经包含了网盘STOKEN')
+
+    def _classify_transfer_output(self, output: str):
+        """
+        解析 BaiduPCS-Go transfer 输出，判断转存是否成功
+
+        Args:
+            output: transfer 命令的 stdout（可含 stderr）
+
+        Returns:
+            (success, error_msg, retryable) 元组
+        """
+        text = output or ''
+        if self.TRANSFER_FAIL_MARK in text:
+            reason = ''
+            for line in text.splitlines():
+                if self.TRANSFER_FAIL_MARK in line:
+                    reason = line.split('失败:', 1)[-1].strip() or line.strip()
+                    break
+            fatal = any(p in text for p in self.TRANSFER_FATAL_PATTERNS)
+            if any(h in text for h in self.TRANSFER_RETRYABLE_HINTS):
+                logger.warning(f"⚠️  Transfer rejected: {reason}")
+                logger.warning("   可能原因: 自转存(分享由当前账号创建, 百度禁止)/分享被限制/风控/瞬时故障")
+            return (False, reason or self.TRANSFER_FAIL_MARK, not fatal)
+        if self.TRANSFER_SUCCESS_MARK in text:
+            return (True, None, False)
+        # 输出中没有任何成功/失败标记（进程崩溃、输出为空等）：按可重试的未知失败处理
+        return (False, 'no-transfer-result-in-output', True)
+
+    def _execute_transfer_with_retry(self, clean_link: str, code: str):
+        """
+        执行 transfer 命令，对可重试的失败做退避重试
+
+        Args:
+            clean_link: 已去掉 ?pwd= 部分的分享链接
+            code: 提取码（可为空）
+
+        Returns:
+            (success, error_msg) 元组，成功时 error_msg 为 None
+        """
+        attempts = max(1, int(self.settings.max_retries or 1))
+        command = ['transfer', clean_link] + ([code] if code and code.strip() else [])
+        last_error = None
+
+        for attempt in range(1, attempts + 1):
+            logger.info(f"🔄 Transfer attempt {attempt}/{attempts}: {clean_link[:60]}...")
+            result = self._run_command(command)
+            output = (result['stdout'] or '') + '\n' + (result['stderr'] or '')
+            success, error_msg, retryable = self._classify_transfer_output(output)
+            if success:
+                if attempt > 1:
+                    logger.info(f"✅ Transfer succeeded on attempt {attempt}/{attempts}")
+                return (True, None)
+            last_error = error_msg
+            logger.error(f"❌ Transfer attempt {attempt}/{attempts} failed: {error_msg} (retryable={retryable})")
+            if not retryable or attempt == attempts:
+                break
+            delay = min(10 * attempt, 60)
+            logger.info(f"⏳ Retrying in {delay}s...")
+            time.sleep(delay)
+
+        return (False, last_error)
+
     def login(self) -> bool:
         """
         使用cookies登录百度账号
@@ -242,16 +319,10 @@ class BaiduClient:
             # 去掉分享链接中的(pwd=xxx)部分，如果有的话
             clean_link = share_link.split('?pwd=')[0]
 
-            # 使用 transfer 命令转存分享链接
-            if code and code.strip():
-                command = ['transfer', clean_link, code]
-            else:
-                command = ['transfer', clean_link]
-
-            result = self._run_command(command)
-
-            if result['returncode'] != 0:
-                logger.error(f"Transfer command failed: {result['stderr']}")
+            # 使用 transfer 命令转存分享链接（带失败检测与重试）
+            ok, err = self._execute_transfer_with_retry(clean_link, code)
+            if not ok:
+                logger.error(f"Transfer command failed: {err}")
                 return False
 
             # 检查临时文件夹是否创建成功
@@ -353,17 +424,10 @@ class BaiduClient:
             # 去掉分享链接中的(pwd=xxx)部分，如果有的话
             clean_link = share_link.split('?pwd=')[0]
 
-            # 使用 transfer 命令转存分享链接
-            if code and code.strip():
-                command = ['transfer', clean_link, code]
-            else:
-                # 如果没有提取码，只传分享链接
-                command = ['transfer', clean_link]
-
-            result = self._run_command(command)
-
-            if result['returncode'] != 0:
-                logger.error(f"Save share link failed: {result['stderr']}")
+            # 使用 transfer 命令转存分享链接（带失败检测与重试）
+            ok, err = self._execute_transfer_with_retry(clean_link, code)
+            if not ok:
+                logger.error(f"Save share link failed: {err}")
                 return False
 
             # 获取转存后的目录列表
@@ -533,20 +597,37 @@ class BaiduClient:
             # 这样可以确保转存操作完全完成，避免ls命令失败
 
             # 在同一个BaiduPCS-Go进程中执行transfer相关命令
-            result = self._run_command_chain(command_chain)
+            # BaiduPCS-Go 转存失败时退出码仍为 0，必须解析输出判断成败；
+            # 链内第一步就是 rm /temp_report，重跑整条链是安全的
+            max_attempts = max(1, int(self.settings.max_retries or 1))
+            chain_ok = False
+            for attempt in range(1, max_attempts + 1):
+                logger.info(f"🔄 Command chain attempt {attempt}/{max_attempts}")
+                result = self._run_command_chain(command_chain)
 
-            logger.info(f"📊 Command chain return code: {result['returncode']}")
-            if result['stdout']:
-                logger.info(f"📂 Command chain output:\n{result['stdout']}")
-            if result['stderr']:
-                logger.info(f"📂 Command chain stderr:\n{result['stderr']}")
+                logger.info(f"📊 Command chain return code: {result['returncode']}")
+                if result['stdout']:
+                    logger.info(f"📂 Command chain output:\n{result['stdout']}")
+                if result['stderr']:
+                    logger.info(f"📂 Command chain stderr:\n{result['stderr']}")
 
-            if result['returncode'] != 0:
-                logger.error(f"❌ Command chain failed: {result['stderr']}")
+                success, error_msg, retryable = self._classify_transfer_output(result['stdout'] or '')
+                if success:
+                    chain_ok = True
+                    break
+                if not retryable or attempt == max_attempts:
+                    logger.error(f"❌ Command chain transfer failed: {error_msg} (retryable={retryable})")
+                    break
+                delay = min(10 * attempt, 60)
+                logger.warning(f"⏳ Transfer failed ({error_msg}), retrying in {delay}s...")
+                time.sleep(delay)
+
+            if not chain_ok:
+                logger.error("❌ Transfer command chain failed after retries")
                 logger.error("❌ Possible reasons:")
-                logger.error("   - Invalid share link")
-                logger.error("   - Wrong extraction code")
-                logger.error("   - Share link has expired")
+                logger.error("   - Invalid share link / wrong extraction code")
+                logger.error("   - Share link has expired or restricted")
+                logger.error("   - Self-transfer (share created by the same account) - not allowed by Baidu")
                 logger.error("   - Network connection issues")
                 # 清理临时目录
                 self.delete_directory(temp_dir_name)
@@ -706,26 +787,18 @@ class BaiduClient:
             logger.info(f"🔗 Cleaned link: {clean_link[:80]}...")
 
             if code and code.strip():
-                command = ['transfer', clean_link, code]
                 logger.info(f"🔧 Command: transfer {clean_link[:50]}... {code}")
             else:
-                command = ['transfer', clean_link]
                 logger.info(f"🔧 Command: transfer {clean_link[:50]}... (no code)")
 
-            result = self._run_command(command)
+            ok, err = self._execute_transfer_with_retry(clean_link, code)
 
-            logger.info(f"📊 Transfer command return code: {result['returncode']}")
-            if result['stdout']:
-                logger.info(f"📂 Transfer stdout:\n{result['stdout']}")
-            if result['stderr']:
-                logger.info(f"📂 Transfer stderr:\n{result['stderr']}")
-
-            if result['returncode'] != 0:
-                logger.error(f"❌ Transfer failed: {result['stderr']}")
+            if not ok:
+                logger.error(f"❌ Transfer failed: {err}")
                 logger.error("❌ Possible reasons:")
-                logger.error("   - Invalid share link")
-                logger.error("   - Wrong extraction code")
-                logger.error("   - Share link has expired")
+                logger.error("   - Invalid share link / wrong extraction code")
+                logger.error("   - Share link has expired or restricted")
+                logger.error("   - Self-transfer (share created by the same account) - not allowed by Baidu")
                 logger.error("   - Network connection issues")
                 # 清理临时目录
                 self.delete_directory(temp_dir_name)
