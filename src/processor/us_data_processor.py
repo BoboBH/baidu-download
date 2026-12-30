@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
 from src.config.settings import Settings
+from src.downloader.baidu_client import BaiduClient
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -131,3 +132,270 @@ def pair_files(local_month_root: str, netdisk_month_dir: str) -> List[Tuple[str,
             rel = os.path.relpath(local_path, local_month_root).replace('\\', '/')
             pairs.append((local_path, f"{netdisk_month_dir.rstrip('/')}/{rel}"))
     return pairs
+
+
+@dataclass
+class UsPipelineResult:
+    """一次pipeline运行的结果统计"""
+    source: str
+    transferred: bool
+    window_desc: str
+    month_count: int
+    total_files: int
+    success_files: int
+    failed_files: int
+    errors: List[str] = field(default_factory=list)
+    start_time: Optional[datetime] = None
+    end_time: Optional[datetime] = None
+
+
+SOURCES = {
+    'dividend': {'top_name': 'us_dividend'},
+    'split': {'top_name': 'us_split'},
+}
+
+YEAR_DIR_RE = re.compile(r'^year=(\d{4})$')
+MONTH_DIR_RE = re.compile(r'^month=(\d{2})$')
+
+
+class UsDataProcessor:
+    """美股数据 pipeline：转存→窗口筛选→按月下载→SFTP上传→钉钉报告"""
+
+    # 转存后等待网盘服务端就绪的秒数（测试注入0跳过等待）
+    VERIFY_DELAY_SECONDS = 3
+
+    def __init__(self, settings: Settings, source: str, client=None,
+                 sftp_factory=None, notifier=None):
+        if source not in SOURCES:
+            raise ValueError(f"未知数据源: {source}（可选: dividend / split）")
+        self.settings = settings
+        self.source = source
+        self.top_name = SOURCES[source]['top_name']
+        self.share_link = getattr(settings, f'us_{source}_share_link')
+        self.share_code = getattr(settings, f'us_{source}_share_code')
+        self.temp_dir_name = getattr(settings, f'us_{source}_temp_dir').strip().lstrip('/')
+        self.client = client if client is not None else BaiduClient()
+        self._sftp_factory = sftp_factory
+        self._notifier = notifier
+        self._dl_roots: List[str] = []
+        logger.info(f"UsDataProcessor[{self.source}] 初始化: temp=/{self.temp_dir_name}, "
+                    f"link={self.share_link[:60]}...")
+
+    # ---- 依赖构造（可注入，便于测试）----
+    def _make_sftp(self):
+        if self._sftp_factory:
+            return self._sftp_factory()
+        from src.uploader.sftp_client import SFTPClient
+        return SFTPClient(custom_config={
+            'host': self.settings.sftp_host,
+            'port': self.settings.sftp_port,
+            'username': self.settings.sftp_username,
+            'password': self.settings.sftp_password,
+            'remote_path': self.settings.us_sftp_remote_path,
+        })
+
+    def _get_notifier(self):
+        if self._notifier is not None:
+            return self._notifier
+        from src.notification.dingtalk_notifier import DingtalkNotifier
+        return DingtalkNotifier(self.settings)
+
+    # ---- 主流程 ----
+    def process(self) -> UsPipelineResult:
+        result = UsPipelineResult(source=self.source, transferred=False, window_desc='',
+                                  month_count=0, total_files=0, success_files=0, failed_files=0,
+                                  start_time=datetime.now())
+        try:
+            # 1. 转存
+            result.transferred = self._transfer_share()
+            if not result.transferred:
+                result.errors.append('转存失败（详见日志）')
+                return result
+
+            # 2. 列窗口月分区
+            month_dirs = self._list_window_month_dirs()
+            result.month_count = len(month_dirs)
+            today = datetime.now()
+            wm = window_months(today, self.settings.us_window_past_months,
+                               self.settings.us_window_future_months)
+            result.window_desc = f"{wm[0][0]}-{wm[0][1]:02d} ~ {wm[-1][0]}-{wm[-1][1]:02d}"
+            if not month_dirs:
+                result.errors.append(
+                    f'窗口 {result.window_desc} 内未发现任何月分区目录（数据源结构变化?）')
+                return result
+            logger.info(f"[{self.source}] 窗口 {result.window_desc}: {result.month_count} 个月分区")
+
+            # 3. 按月整目录下载
+            pairs: List[Tuple[str, str]] = []
+            for month_dir in month_dirs:
+                got = self._download_month_dir(month_dir)
+                if not got:
+                    result.errors.append(f'月目录下载为空: {month_dir}')
+                pairs.extend(got)
+            result.total_files = len(pairs)
+            if not pairs:
+                return result
+
+            # 4. SFTP 上传
+            result.success_files, result.failed_files, upload_errors = self._upload_pairs(pairs)
+            result.errors.extend(upload_errors)
+            return result
+        except Exception as e:
+            logger.error(f"[{self.source}] pipeline异常: {e}", exc_info=True)
+            result.errors.append(str(e))
+            return result
+        finally:
+            self._cleanup_dl_roots()
+            result.end_time = datetime.now()
+            self._notify(result)
+
+    # ---- 转存 ----
+    def _transfer_share(self) -> bool:
+        clean_link = (self.share_link or '').split('?pwd=')[0]
+        chain = build_transfer_chain(self.temp_dir_name, clean_link, self.share_code)
+        attempts = max(1, int(self.settings.max_retries or 1))
+        for attempt in range(1, attempts + 1):
+            logger.info(f"🔄 [{self.source}] 转存尝试 {attempt}/{attempts}")
+            try:
+                res = self.client._run_command_chain(chain)
+            except Exception as e:
+                logger.error(f"[{self.source}] 转存命令链异常: {e}")
+                res = {'stdout': '', 'stderr': str(e), 'returncode': 1}
+            output = (res.get('stdout') or '') + '\n' + (res.get('stderr') or '')
+            ok, err, retryable = self.client._classify_transfer_output(output)
+            if ok and self._verify_transferred():
+                logger.info(f"✅ [{self.source}] 转存成功")
+                return True
+            logger.error(f"❌ [{self.source}] 转存失败(尝试{attempt}/{attempts}): "
+                         f"{err} (retryable={retryable})")
+            if not retryable or attempt == attempts:
+                break
+            delay = min(10 * attempt, 60)
+            logger.info(f"⏳ [{self.source}] {delay}s 后重试...")
+            time.sleep(delay)
+        return False
+
+    def _verify_transferred(self) -> bool:
+        """转存后确认 <temp>/<top_name> 目录存在"""
+        time.sleep(self.VERIFY_DELAY_SECONDS)
+        base = f'/{self.temp_dir_name}/{self.top_name}'
+        entries = self.client.list_directory(base)
+        if entries:
+            return True
+        # 顶层再确认一次（目录刚建可能未就绪）
+        entries = self.client.list_directory(f'/{self.temp_dir_name}')
+        return any(e['isdir'] and e['name'] == self.top_name for e in entries)
+
+    # ---- 列窗口 ----
+    def _list_window_month_dirs(self) -> List[str]:
+        today = datetime.now()
+        past = self.settings.us_window_past_months
+        future = self.settings.us_window_future_months
+        years_needed = {y for y, _m in window_months(today, past, future)}
+        base = f'/{self.temp_dir_name}/{self.top_name}'
+        out = []
+        for e in self.client.list_directory(base):
+            if not e['isdir']:
+                continue
+            ym = YEAR_DIR_RE.match(e['name'])
+            if not ym or int(ym.group(1)) not in years_needed:
+                continue
+            year_dir = f'{base}/{e["name"]}'
+            for me in self.client.list_directory(year_dir):
+                mm = MONTH_DIR_RE.match(me['name'])
+                if me['isdir'] and mm and month_in_window(
+                        int(ym.group(1)), int(mm.group(1)), today, past, future):
+                    out.append(f'{year_dir}/{me["name"]}')
+        return sorted(out)
+
+    # ---- 按月下载 ----
+    def _download_month_dir(self, netdisk_month_dir: str) -> List[Tuple[str, str]]:
+        basename = netdisk_month_dir.rsplit('/', 1)[-1]  # 如 month=12
+        dl_root = os.path.join(self.settings.temp_dir,
+                               f'us_dl_{self.source}_{uuid.uuid4().hex[:8]}')
+        os.makedirs(dl_root, exist_ok=True)
+        self._dl_roots.append(dl_root)
+        cfg = self.client._run_command(['config', 'set', '-savedir', dl_root])
+        if cfg.get('returncode') != 0:
+            logger.error(f"[{self.source}] 设置savedir失败: {cfg.get('stderr', '')[:200]}")
+            return []
+        res = self.client._run_command(['download', netdisk_month_dir])
+        if res.get('returncode') != 0:
+            logger.error(f"[{self.source}] 下载失败 {netdisk_month_dir}: "
+                         f"{(res.get('stderr') or '')[:200]}")
+            return []
+        local_root = locate_downloaded_dir(dl_root, basename)
+        if not local_root:
+            logger.error(f"[{self.source}] 下载后未找到本地目录 {basename}: {dl_root}")
+            return []
+        pairs = pair_files(local_root, netdisk_month_dir)
+        logger.info(f"[{self.source}] {basename}: 下载 {len(pairs)} 个文件")
+        return pairs
+
+    # ---- 上传 ----
+    def _upload_pairs(self, pairs: List[Tuple[str, str]]) -> Tuple[int, int, List[str]]:
+        success = failed = 0
+        errors: List[str] = []
+        sftp = self._make_sftp()
+        if not sftp.connect():
+            return 0, len(pairs), ['SFTP连接失败']
+        try:
+            for local_path, netdisk_path in pairs:
+                try:
+                    remote_path = map_sftp_path(netdisk_path, self.settings.us_sftp_remote_path,
+                                                self.top_name)
+                    remote_dir = os.path.dirname(remote_path)
+                    if not sftp.create_directory(remote_dir):
+                        failed += 1
+                        errors.append(f'建目录失败: {remote_dir}')
+                        continue
+                    if sftp.upload_file(local_path, remote_path):
+                        success += 1
+                        logger.debug(f"✅ 上传: {os.path.basename(local_path)} -> {remote_path}")
+                    else:
+                        failed += 1
+                        errors.append(f'上传失败: {remote_path}')
+                except Exception as e:
+                    failed += 1
+                    errors.append(f'上传异常 {netdisk_path}: {e}')
+        finally:
+            try:
+                sftp.disconnect()
+            except Exception:
+                pass
+        return success, failed, errors
+
+    def _cleanup_dl_roots(self):
+        for d in self._dl_roots:
+            shutil.rmtree(d, ignore_errors=True)
+        self._dl_roots = []
+
+    # ---- 报告 ----
+    def _notify(self, result: UsPipelineResult):
+        try:
+            lines = [
+                f"## 📈 美股数据pipeline报告 - {self.source}",
+                "",
+                f"- **转存**: {'✅ 成功' if result.transferred else '❌ 失败'}",
+                f"- **窗口**: {result.window_desc or 'N/A'}（{result.month_count} 个月分区）",
+                f"- **文件总数**: {result.total_files}",
+                f"- **✅ 上传成功**: {result.success_files}",
+                f"- **❌ 上传失败**: {result.failed_files}",
+            ]
+            if result.start_time and result.end_time:
+                dur = (result.end_time - result.start_time).total_seconds()
+                lines.append(f"- **耗时**: {dur:.1f} 秒")
+            if result.errors:
+                lines.append("")
+                lines.append(f"### ⚠️ 错误 ({len(result.errors)} 个)")
+                for e in result.errors[:5]:
+                    lines.append(f"- {e}")
+                if len(result.errors) > 5:
+                    lines.append(f"- ... 还有 {len(result.errors) - 5} 个")
+            if result.failed_files == 0 and not result.errors:
+                lines.append("")
+                lines.append("### 🎉 全部成功")
+            self._get_notifier().send_notification(
+                f"美股数据pipeline - {self.source}", "\n".join(lines))
+        except Exception as e:
+            logger.warning(f"[{self.source}] 钉钉报告发送失败: {e}")

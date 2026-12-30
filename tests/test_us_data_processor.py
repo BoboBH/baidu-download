@@ -172,3 +172,161 @@ class TestDownloadPairing:
             (os.path.join(str(tmp_path), 'month=02', 'day=09', '20270209.parquet'),
              '/temp_us_split/us_split/year=2027/month=02/day=09/20270209.parquet'),
         ]
+
+
+import src.processor.us_data_processor as us_data_processor_module
+from src.processor.us_data_processor import UsDataProcessor
+
+
+class FakeBaiduClient:
+    """接口面: _run_command(args) / _run_command_chain(commands) / _classify_transfer_output(output) / list_directory(path)"""
+
+    def __init__(self, ls_map=None, chain_result=None):
+        self.ls_map = ls_map or {}
+        self.chain_result = chain_result or {
+            'stdout': '分享链接转存到网盘成功, 保存了us_dividend到当前目录',
+            'stderr': '', 'returncode': 0}
+
+    def _run_command(self, args):
+        if args[0] == 'ls':
+            return {'stdout': self.ls_map.get(args[1], ''), 'stderr': '', 'returncode': 0}
+        return {'stdout': '', 'stderr': '', 'returncode': 0}
+
+    def _run_command_chain(self, commands):
+        return self.chain_result
+
+    def list_directory(self, path):
+        from src.processor.us_data_processor import parse_ls_entries
+        if path in self.ls_map:
+            return parse_ls_entries(self.ls_map[path])
+        return []
+
+    def _classify_transfer_output(self, output):
+        text = output or ''
+        if '分享链接转存到网盘失败' in text:
+            retryable = '分享链接已失效' not in text
+            return (False, '转存失败', retryable)
+        if '分享链接转存到网盘成功' in text:
+            return (True, None, False)
+        return (False, 'no-transfer-result-in-output', True)
+
+
+class FakeSFTP:
+    def __init__(self):
+        self.uploads = []
+        self.dirs = []
+        self.connected = False
+
+    def connect(self):
+        self.connected = True
+        return True
+
+    def disconnect(self):
+        self.connected = False
+
+    def create_directory(self, path):
+        self.dirs.append(path)
+        return True
+
+    def upload_file(self, local, remote):
+        self.uploads.append((local, remote))
+        return True
+
+
+class FakeNotifier:
+    def __init__(self):
+        self.sent = []
+
+    def send_notification(self, title, content):
+        self.sent.append((title, content))
+        return True
+
+
+def make_processor(tmp_path, monkeypatch, source='dividend', client=None,
+                   sftp=None, notifier=None, download_tree=None):
+    """组装 UsDataProcessor：fake client/sftp/notifier；download_tree 为本地下载树相对路径列表"""
+    from tests.test_us_settings import make_settings
+    s = make_settings(tmp_path, monkeypatch)
+    client = client or FakeBaiduClient(ls_map={
+        '/temp_us_dividend/us_dividend':
+            '  0             -  2026-12-30 09:39:25  year=2026/\n'
+            '  0             -  2026-12-30 09:39:25  year=2027/\n',
+        '/temp_us_dividend/us_dividend/year=2026':
+            '  0             -  2026-12-30 09:39:25  month=10/\n'
+            '  0             -  2026-12-30 09:39:25  month=11/\n'
+            '  0             -  2026-12-30 09:39:25  month=12/\n',
+        '/temp_us_dividend/us_dividend/year=2027':
+            '  0             -  2026-12-30 09:39:25  month=01/\n'
+            '  0             -  2026-12-30 09:39:25  month=02/\n',
+    })
+    if download_tree is not None:
+        orig_run = client._run_command
+
+        def run_with_dl(args):
+            if args[0] == 'download':
+                month_base = args[1].rsplit('/', 1)[-1]
+                for rel in download_tree:
+                    p = tmp_path / 'dl' / month_base / rel
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    p.write_bytes(b'x')
+                return {'stdout': '[1] 下载完成', 'stderr': '', 'returncode': 0}
+            return orig_run(args)
+
+        client._run_command = run_with_dl
+        monkeypatch.setattr(us_data_processor_module, 'locate_downloaded_dir',
+                            lambda root, base: str(tmp_path / 'dl' / base))
+
+    monkeypatch.setattr(us_data_processor_module.UsDataProcessor, 'VERIFY_DELAY_SECONDS', 0)
+    proc = UsDataProcessor(s, source=source, client=client,
+                           sftp_factory=(lambda: sftp) if sftp else None,
+                           notifier=notifier or FakeNotifier())
+    return proc, client, sftp
+
+
+@pytest.mark.unit
+class TestUsDataProcessorOrchestration:
+    def test_happy_path(self, tmp_path, monkeypatch):
+        """转存→窗口5个月(2026-10~2027-02)→下载→上传→报告"""
+        proc, client, sftp = make_processor(
+            tmp_path, monkeypatch, source='dividend',
+            sftp=FakeSFTP(), notifier=FakeNotifier(),
+            download_tree=['day=30/20261230.parquet'])
+        result = proc.process()
+        assert result.transferred is True
+        assert result.month_count == 5
+        assert result.window_desc == '2026-10 ~ 2027-02'
+        assert result.total_files == 5
+        assert result.success_files == 5
+        assert result.failed_files == 0
+        remotes = [r for _l, r in sftp.uploads]
+        assert all(r.startswith('/us_equity/us_dividend/year=') for r in remotes)
+        assert any('/year=2027/month=01/' in r for r in remotes)
+        # 本地临时下载目录已清理
+        leftovers = [d for d in os.listdir(str(tmp_path / 'temp')) if d.startswith('us_dl_')]
+        assert leftovers == []
+
+    def test_transfer_failed_fast(self, tmp_path, monkeypatch):
+        bad = FakeBaiduClient(chain_result={
+            'stdout': '分享链接转存到网盘失败: 分享链接已失效',
+            'stderr': '', 'returncode': 0})
+        proc, _c, _s = make_processor(tmp_path, monkeypatch, source='split', client=bad)
+        result = proc.process()
+        assert result.transferred is False
+        assert result.failed_files == 0
+        assert any('转存失败' in e for e in result.errors)
+
+    def test_no_window_months_errors(self, tmp_path, monkeypatch):
+        empty = FakeBaiduClient(ls_map={
+            '/temp_us_dividend/us_dividend':
+                '  0             -  2019-12-30 09:39:25  year=2019/\n'})
+        proc, _c, _s = make_processor(tmp_path, monkeypatch, source='dividend', client=empty)
+        result = proc.process()
+        assert result.transferred is True
+        assert result.total_files == 0
+        assert any('月分区' in e for e in result.errors)
+
+    def test_invalid_source_rejected(self, tmp_path, monkeypatch):
+        from tests.test_us_settings import make_settings
+        s = make_settings(tmp_path, monkeypatch)
+        with pytest.raises(ValueError):
+            UsDataProcessor(s, source='bogus')
