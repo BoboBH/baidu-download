@@ -103,3 +103,42 @@ class TestBuildTransferChain:
         """带?pwd=的链接在链构建前必须被清洗（在processor中做）——此处验证链本身原样使用入参"""
         chain = build_transfer_chain('/t', 'https://pan.baidu.com/s/1AbC', 'abcd')
         assert chain[-1] == ['transfer', 'https://pan.baidu.com/s/1AbC', 'abcd']
+
+
+@pytest.mark.unit
+class TestBaiduClientListDirectory:
+    def test_list_directory_parses_entries(self, tmp_path, monkeypatch):
+        from src.downloader.baidu_client import BaiduClient
+        from tests.test_us_settings import make_settings
+        make_settings(tmp_path, monkeypatch)  # 设置隔离env（本测试用__new__跳过init，仅保持env干净）
+        client = BaiduClient.__new__(BaiduClient)  # 跳过__init__避免依赖真实Settings
+        canned = {'stdout': """当前目录: /us_split
+----
+  #    文件大小         修改日期               文件(目录)
+----
+  0             -  2026-12-30 09:39:25  year=2026/
+  0             -  2026-12-30 09:39:25  year=2027/
+  0      2.08KB  2026-12-30 09:39:26  九章量化官方渠道公告.docx
+""", 'stderr': '', 'returncode': 0}
+        calls = []
+
+        def fake_run(args):
+            calls.append(args)
+            return canned
+
+        monkeypatch.setattr(client, '_run_command', fake_run)
+        entries = client.list_directory('/us_split')
+        assert len(calls) == 1 and calls[0] == ['ls', '/us_split']
+        dirs = [e['name'] for e in entries if e['isdir']]
+        assert dirs == ['year=2026', 'year=2027']
+        files = [e['name'] for e in entries if not e['isdir']]
+        assert files == ['九章量化官方渠道公告.docx']
+
+    def test_list_directory_error_returns_empty(self, tmp_path, monkeypatch):
+        from src.downloader.baidu_client import BaiduClient
+        from tests.test_us_settings import make_settings
+        make_settings(tmp_path, monkeypatch)
+        client = BaiduClient.__new__(BaiduClient)
+        canned = {'stdout': '获取目录下的文件列表: 遇到错误, 代码: -7', 'stderr': '', 'returncode': 1}
+        monkeypatch.setattr(client, '_run_command', lambda args: canned)
+        assert client.list_directory('/nope') == []

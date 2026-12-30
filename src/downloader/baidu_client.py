@@ -1188,6 +1188,29 @@ class BaiduClient:
             logger.error(f"Delete directory exception: {e}")
             return False
 
+    def list_directory(self, path: str) -> List[Dict[str, any]]:
+        """
+        列出目录内容（目录+文件），返回 [{name, isdir, size}] 条目
+
+        Args:
+            path: 网盘目录路径（如 /us_split/year=2026）
+
+        Returns:
+            条目列表；失败（目录不存在/风控等）返回空列表
+        """
+        try:
+            result = self._run_command(['ls', path])
+            if result['returncode'] != 0:
+                logger.error(f"List directory failed: {path} -> {result.get('stderr', '')[:200]}")
+                return []
+            from src.processor.us_data_processor import parse_ls_entries
+            entries = parse_ls_entries(result['stdout'])
+            logger.debug(f"list_directory({path}): {len(entries)} entries")
+            return entries
+        except Exception as e:
+            logger.error(f"List directory exception: {path}, {e}")
+            return []
+
     def list_pdf_files(self, folder_name: str) -> List[Dict[str, any]]:
         """
         列出目录中的PDF文件
