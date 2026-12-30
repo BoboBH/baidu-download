@@ -3,7 +3,7 @@ import os
 from datetime import datetime
 import pytest
 
-from src.processor.us_data_processor import parse_ls_entries
+from src.processor.us_data_processor import parse_ls_entries, month_in_window, window_months
 
 
 @pytest.mark.unit
@@ -34,3 +34,29 @@ class TestParseLsEntries:
     def test_header_only(self):
         output = "----\n  #    文件大小  修改日期  文件(目录)\n----\n"
         assert parse_ls_entries(output) == []
+
+
+@pytest.mark.unit
+class TestWindowMonths:
+    def test_dec2026_window(self):
+        """2026-12-30, ±2月 → 2026-10 ~ 2027-02"""
+        today = datetime(2026, 12, 30)
+        assert window_months(today, 2, 2) == [
+            (2026, 10), (2026, 11), (2026, 12), (2027, 1), (2027, 2)]
+
+    def test_nov2026_cross_year(self):
+        """2026-11-15, ±2月 → 2026-09 ~ 2027-01（跨年）"""
+        today = datetime(2026, 11, 15)
+        assert window_months(today, 2, 2) == [
+            (2026, 9), (2026, 10), (2026, 11), (2026, 12), (2027, 1)]
+
+    def test_zero_window(self):
+        today = datetime(2026, 12, 30)
+        assert window_months(today, 0, 0) == [(2026, 12)]
+
+    def test_month_in_window_boundaries(self):
+        today = datetime(2026, 12, 30)
+        assert month_in_window(2026, 10, today, 2, 2) is True   # 窗口起点
+        assert month_in_window(2027, 2, today, 2, 2) is True    # 窗口终点
+        assert month_in_window(2026, 9, today, 2, 2) is False   # 窗口外
+        assert month_in_window(2027, 3, today, 2, 2) is False

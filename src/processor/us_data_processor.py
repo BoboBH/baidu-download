@@ -59,3 +59,21 @@ def parse_ls_entries(ls_output: str) -> List[Dict]:
         else:
             entries.append({'name': name, 'isdir': False, 'size': _parse_size(size_str)})
     return entries
+
+
+def _month_index(year: int, month: int) -> int:
+    return year * 12 + (month - 1)
+
+
+def month_in_window(year: int, month: int, today, past_months: int, future_months: int) -> bool:
+    """给定年月是否落在 [today-past月, today+future月] 闭合区间"""
+    cur = _month_index(today.year, today.month)
+    mi = _month_index(year, month)
+    return (cur - past_months) <= mi <= (cur + future_months)
+
+
+def window_months(today, past_months: int, future_months: int) -> List[Tuple[int, int]]:
+    """窗口内全部 (year, month) 列表，升序"""
+    cur = _month_index(today.year, today.month)
+    return [(i // 12, i % 12 + 1)
+            for i in range(cur - past_months, cur + future_months + 1)]
