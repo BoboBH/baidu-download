@@ -103,6 +103,12 @@ def parse_arguments() -> argparse.Namespace:
     python main.py --crawler-wxchat
     python main.py --crawler-wxchat --crawler-wxchat-days 7 --verbose
         （回溯天数默认取WXCHAT_CRAWLER_DAYS配置，未配置时3天；0=不限时间窗处理所有未成功文章）
+
+  美股数据模式（独立pipeline，一次只跑一个）:
+    python main.py --us-dividend
+    python main.py --us-split
+    python main.py --us-dividend --verbose
+        （转存分享→下载±2月窗口数据→上传SFTP US_SFTP_REMOTE_PATH，目录结构镜像网盘）
         '''
     )
 
@@ -211,6 +217,20 @@ def parse_arguments() -> argparse.Namespace:
         type=int,
         default=None,
         help='爬虫源模式：只处理最近N天发布的文章（默认取WXCHAT_CRAWLER_DAYS配置，未配置时3天；0=不限时间窗，处理所有未成功文章）'
+    )
+
+    parser.add_argument(
+        '--us-dividend',
+        dest='us_dividend',
+        action='store_true',
+        help='美股数据-分红：转存us_dividend分享→窗口下载→上传SFTP /us_equity（独立pipeline）'
+    )
+
+    parser.add_argument(
+        '--us-split',
+        dest='us_split',
+        action='store_true',
+        help='美股数据-拆合股：转存us_split分享→窗口下载→上传SFTP /us_equity（独立pipeline）'
     )
 
     return parser.parse_args()
@@ -502,6 +522,37 @@ def main() -> int:
                     logger.error("请先执行迁移: mysql -u root -p test < database/migrations/014_create_wechat_crawler_article_status.sql")
                 else:
                     logger.error(f"爬虫源微信文章处理失败: {e}", exc_info=True)
+                return 1
+
+        # 美股数据pipeline：us_dividend / us_split（两个独立pipeline，一次只跑一个）
+        if args.us_dividend or args.us_split:
+            if args.us_dividend and args.us_split:
+                logger.error("--us-dividend 与 --us-split 不能同时指定（两个独立pipeline，请分开运行）")
+                return 1
+            source = 'dividend' if args.us_dividend else 'split'
+
+            logger.info(f"美股数据pipeline[{source}] 启动...")
+            try:
+                from src.processor.us_data_processor import UsDataProcessor
+                processor = UsDataProcessor(settings, source=source)
+                result = processor.process()
+
+                logger.info("=" * 60)
+                logger.info(f"美股数据pipeline[{source}] 处理完成！")
+                logger.info(f"转存: {'成功' if result.transferred else '失败'}")
+                logger.info(f"窗口: {result.window_desc}（{result.month_count} 个月分区）")
+                logger.info(f"文件: 总数 {result.total_files} / 成功 {result.success_files} / 失败 {result.failed_files}")
+                if result.errors:
+                    for e in result.errors[:5]:
+                        logger.warning(f"  - {e}")
+                if result.start_time and result.end_time:
+                    logger.info(f"耗时: {(result.end_time - result.start_time).total_seconds():.1f} 秒")
+                logger.info("=" * 60)
+                return 0 if (result.transferred and result.failed_files == 0
+                             and result.success_files == result.total_files
+                             and not result.errors) else 1
+            except Exception as e:
+                logger.error(f"美股数据pipeline[{source}] 失败: {e}", exc_info=True)
                 return 1
 
         # 接收模式：专职接收飞书消息
