@@ -1,11 +1,22 @@
 MAJOR_VERSION=1
-MINOR_VERSION=5
+MINOR_VERSION=10
 PATCH_VERSION=0
-VERSION_STRING="v1.5.0"
-BUILD_DATE="2026-08-22"
-BUILD_TIME="00:30"
+VERSION_STRING="v1.10.0"
+BUILD_DATE="2026-12-30"
+BUILD_TIME="17:00"
 
 # 版本历史:
+# v1.10.0 (2026-12-30) - 美股数据双pipeline（us_dividend / us_split）
+#   - 🎉 新功能：两个独立pipeline，main.py --us-dividend / --us-split 触发
+#   - ✨ 流程：分享转存到个人盘独立temp目录（rm→mkdir→cd→transfer命令链，复用生产模式）
+#           → BaiduPCS-Go ls 列分区 → ±2月窗口筛选（US_WINDOW_PAST/FUTURE_MONTHS，含跨年）
+#           → 按月整目录下载 → SFTP按网盘结构上传 → 钉钉报告
+#   - ✨ SFTP目标：/sftp01/us_equity（复用SFTP_*凭据，US_SFTP_REMOTE_PATH可配）
+#   - ✨ 配置：9个US_*键全带默认值（含分享链接与提取码），缺配置不报错
+#   - ✨ BaiduClient新增list_directory（ls输出结构化解析）
+#   - 🛡️ 窗口全量覆盖策略：无状态表，数据商修订历史可自愈；单文件失败不中断整批
+#   - ✅ 联调实测：dividend 112/112、split 74/74 上传成功，幂等重跑通过，钉钉报告正常
+#
 # v1.5.0 (2026-08-22) - 微信文章支持与路径优化重大版本
 #   - 🎉 新功能：wxchat-article消息类型完整支持
 #   - 🔥 核心修复：路径重复bug - wxchat文件不再重复路径
