@@ -330,3 +330,34 @@ class TestUsDataProcessorOrchestration:
         s = make_settings(tmp_path, monkeypatch)
         with pytest.raises(ValueError):
             UsDataProcessor(s, source='bogus')
+
+
+@pytest.mark.unit
+class TestNotifyFormatting:
+    def test_zero_failed_hides_failure_line(self, tmp_path, monkeypatch):
+        """失败数为0时报告不含'上传失败'行（避免红X扎眼）"""
+        notifier = FakeNotifier()
+        proc, _c, _s = make_processor(
+            tmp_path, monkeypatch, source='dividend',
+            sftp=FakeSFTP(), notifier=notifier,
+            download_tree=['day=30/20261230.parquet'])
+        result = proc.process()
+        assert result.failed_files == 0
+        title, content = notifier.sent[0]
+        assert '上传失败' not in content
+        assert '上传成功' in content
+
+    def test_failed_shows_failure_line(self, tmp_path, monkeypatch):
+        """有失败时报告必须显示'上传失败'行"""
+        class BrokenSFTP(FakeSFTP):
+            def upload_file(self, local, remote):
+                return False
+        notifier = FakeNotifier()
+        proc, _c, _s = make_processor(
+            tmp_path, monkeypatch, source='dividend',
+            sftp=BrokenSFTP(), notifier=notifier,
+            download_tree=['day=30/20261230.parquet'])
+        result = proc.process()
+        assert result.failed_files == 5
+        title, content = notifier.sent[0]
+        assert '上传失败' in content

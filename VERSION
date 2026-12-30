@@ -1,11 +1,15 @@
 MAJOR_VERSION=1
 MINOR_VERSION=10
-PATCH_VERSION=1
-VERSION_STRING="v1.10.1"
+PATCH_VERSION=2
+VERSION_STRING="v1.10.2"
 BUILD_DATE="2026-12-30"
-BUILD_TIME="17:25"
+BUILD_TIME="17:50"
 
 # 版本历史:
+# v1.10.2 (2026-12-30) - 钉钉报告优化
+#   - ✨ 上传失败数为0时不再显示"❌ 上传失败: 0"行（避免红X扎眼）
+#   - ✅ 顺手修复：US_*_SFTP_* 配置值留空时统一回落默认（.strip()防空串）
+#
 # v1.10.1 (2026-12-30) - 美股pipeline独立SFTP配置
 #   - 🔧 配置结构调整：US_SFTP_REMOTE_PATH 替换为每个pipeline独立的SFTP五件套
 #     US_DIVIDEND_SFTP_HOST/PORT/USERNAME/PASSWORD/REMOTE_PATH
