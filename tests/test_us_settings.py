@@ -80,3 +80,28 @@ class TestUsSettingsDefaults:
     def test_invalid_window_months_rejected(self, tmp_path, monkeypatch):
         with pytest.raises(ConfigError):
             make_settings(tmp_path, monkeypatch, extra={'US_WINDOW_PAST_MONTHS': '13'})
+
+
+@pytest.mark.unit
+class TestEmptyValueFallback:
+    def test_empty_sftp_keys_fall_back(self, tmp_path, monkeypatch):
+        """SFTP键留空（如从配置清单粘贴'US_DIVIDEND_SFTP_PORT='）必须回落主凭据，不得崩溃"""
+        s = make_settings(tmp_path, monkeypatch, extra={
+            'US_DIVIDEND_SFTP_HOST': '',
+            'US_DIVIDEND_SFTP_PORT': '',
+            'US_DIVIDEND_SFTP_USERNAME': '',
+            'US_DIVIDEND_SFTP_PASSWORD': '',
+            'US_DIVIDEND_SFTP_REMOTE_PATH': '',
+            'US_SPLIT_SFTP_HOST': '',
+            'US_SPLIT_SFTP_PORT': '',
+            'US_SPLIT_SFTP_USERNAME': '',
+            'US_SPLIT_SFTP_PASSWORD': '',
+            'US_SPLIT_SFTP_REMOTE_PATH': '',
+        })
+        assert s.us_dividend_sftp_host == '192.168.0.122'
+        assert s.us_dividend_sftp_port == 22
+        assert s.us_dividend_sftp_username == 'sftp01'
+        assert s.us_dividend_sftp_password == '123456'
+        assert s.us_dividend_sftp_remote_path == '/sftp01/us_equity'
+        assert s.us_split_sftp_port == 22
+        assert s.us_split_sftp_remote_path == '/sftp01/us_equity'
