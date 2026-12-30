@@ -3,7 +3,7 @@ import os
 from datetime import datetime
 import pytest
 
-from src.processor.us_data_processor import parse_ls_entries, month_in_window, window_months, map_sftp_path
+from src.processor.us_data_processor import parse_ls_entries, month_in_window, window_months, map_sftp_path, build_transfer_chain
 
 
 @pytest.mark.unit
@@ -81,3 +81,25 @@ class TestMapSftpPath:
     def test_missing_top_name_raises(self):
         with pytest.raises(ValueError):
             map_sftp_path('/unrelated/path/f.parquet', '/us_equity', 'us_dividend')
+
+
+@pytest.mark.unit
+class TestBuildTransferChain:
+    def test_chain_with_code(self):
+        chain = build_transfer_chain('/temp_us_dividend', 'https://pan.baidu.com/s/1xmQ', 'ku6b')
+        assert chain == [
+            ['cd', '/'],
+            ['rm', '/temp_us_dividend'],
+            ['mkdir', 'temp_us_dividend'],
+            ['cd', '/temp_us_dividend'],
+            ['transfer', 'https://pan.baidu.com/s/1xmQ', 'ku6b'],
+        ]
+
+    def test_chain_without_code(self):
+        chain = build_transfer_chain('/temp_us_split', 'https://pan.baidu.com/s/1ZDM', '')
+        assert chain[-1] == ['transfer', 'https://pan.baidu.com/s/1ZDM']
+
+    def test_link_pwd_stripped(self):
+        """带?pwd=的链接在链构建前必须被清洗（在processor中做）——此处验证链本身原样使用入参"""
+        chain = build_transfer_chain('/t', 'https://pan.baidu.com/s/1AbC', 'abcd')
+        assert chain[-1] == ['transfer', 'https://pan.baidu.com/s/1AbC', 'abcd']

@@ -90,3 +90,21 @@ def map_sftp_path(netdisk_path: str, sftp_base: str, top_name: str) -> str:
         raise ValueError(f'路径不含 {marker}: {netdisk_path}')
     rel = netdisk_path[idx + len(marker):]
     return f"{sftp_base.rstrip('/')}/{top_name}/{rel}"
+
+
+def build_transfer_chain(temp_dir_name: str, clean_link: str, code: str) -> List[List[str]]:
+    """转存命令链（复刻生产 transfer_to_temp_and_get_folders 模式）
+    链内第一步无条件 rm，保证重跑安全；temp_dir_name 传入带/或不带/均可
+    """
+    name = temp_dir_name.strip().lstrip('/')
+    chain = [
+        ['cd', '/'],
+        ['rm', f'/{name}'],
+        ['mkdir', name],
+        ['cd', f'/{name}'],
+    ]
+    if code and code.strip():
+        chain.append(['transfer', clean_link, code])
+    else:
+        chain.append(['transfer', clean_link])
+    return chain
