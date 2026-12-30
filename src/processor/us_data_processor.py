@@ -382,10 +382,9 @@ class UsDataProcessor:
                 f"- **窗口**: {result.window_desc or 'N/A'}（{result.month_count} 个月分区）",
                 f"- **文件总数**: {result.total_files}",
                 f"- **✅ 上传成功**: {result.success_files}",
+                # 失败数>0才显示红X；为0时仅显示数量
+                f"- **{'❌ ' if result.failed_files > 0 else ''}上传失败**: {result.failed_files}",
             ]
-            # 失败数为0时不显示失败行，避免扎眼的红X
-            if result.failed_files > 0:
-                lines.append(f"- **❌ 上传失败**: {result.failed_files}")
             if result.start_time and result.end_time:
                 dur = (result.end_time - result.start_time).total_seconds()
                 lines.append(f"- **耗时**: {dur:.1f} 秒")

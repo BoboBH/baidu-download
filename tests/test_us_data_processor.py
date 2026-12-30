@@ -334,8 +334,8 @@ class TestUsDataProcessorOrchestration:
 
 @pytest.mark.unit
 class TestNotifyFormatting:
-    def test_zero_failed_hides_failure_line(self, tmp_path, monkeypatch):
-        """失败数为0时报告不含'上传失败'行（避免红X扎眼）"""
+    def test_zero_failed_no_red_x(self, tmp_path, monkeypatch):
+        """失败数为0时保留'上传失败: 0'行但不显示红X"""
         notifier = FakeNotifier()
         proc, _c, _s = make_processor(
             tmp_path, monkeypatch, source='dividend',
@@ -344,7 +344,8 @@ class TestNotifyFormatting:
         result = proc.process()
         assert result.failed_files == 0
         title, content = notifier.sent[0]
-        assert '上传失败' not in content
+        assert '上传失败' in content
+        assert '❌' not in content
         assert '上传成功' in content
 
     def test_failed_shows_failure_line(self, tmp_path, monkeypatch):
@@ -360,4 +361,4 @@ class TestNotifyFormatting:
         result = proc.process()
         assert result.failed_files == 5
         title, content = notifier.sent[0]
-        assert '上传失败' in content
+        assert '❌ 上传失败' in content
