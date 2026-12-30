@@ -77,3 +77,16 @@ def window_months(today, past_months: int, future_months: int) -> List[Tuple[int
     cur = _month_index(today.year, today.month)
     return [(i // 12, i % 12 + 1)
             for i in range(cur - past_months, cur + future_months + 1)]
+
+
+def map_sftp_path(netdisk_path: str, sftp_base: str, top_name: str) -> str:
+    """网盘路径 → SFTP路径：截取 top_name 起的相对路径拼到 sftp_base 下
+    例: /temp_us_dividend/us_dividend/year=2026/month=12/day=30/x.parquet
+        → /us_equity/us_dividend/year=2026/month=12/day=30/x.parquet
+    """
+    marker = f'/{top_name}/'
+    idx = netdisk_path.find(marker)
+    if idx < 0:
+        raise ValueError(f'路径不含 {marker}: {netdisk_path}')
+    rel = netdisk_path[idx + len(marker):]
+    return f"{sftp_base.rstrip('/')}/{top_name}/{rel}"

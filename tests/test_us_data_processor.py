@@ -3,7 +3,7 @@ import os
 from datetime import datetime
 import pytest
 
-from src.processor.us_data_processor import parse_ls_entries, month_in_window, window_months
+from src.processor.us_data_processor import parse_ls_entries, month_in_window, window_months, map_sftp_path
 
 
 @pytest.mark.unit
@@ -60,3 +60,24 @@ class TestWindowMonths:
         assert month_in_window(2027, 2, today, 2, 2) is True    # 窗口终点
         assert month_in_window(2026, 9, today, 2, 2) is False   # 窗口外
         assert month_in_window(2027, 3, today, 2, 2) is False
+
+
+@pytest.mark.unit
+class TestMapSftpPath:
+    def test_month_day_file(self):
+        path = '/temp_us_dividend/us_dividend/year=2026/month=12/day=30/20261230.parquet'
+        assert map_sftp_path(path, '/us_equity', 'us_dividend') == \
+            '/us_equity/us_dividend/year=2026/month=12/day=30/20261230.parquet'
+
+    def test_split_source(self):
+        path = '/temp_us_split/us_split/year=2027/month=02/day=08/20270208.parquet'
+        assert map_sftp_path(path, '/us_equity', 'us_split') == \
+            '/us_equity/us_split/year=2027/month=02/day=08/20270208.parquet'
+
+    def test_base_trailing_slash(self):
+        path = '/temp_us_split/us_split/year=2027/month=02/day=08/f.parquet'
+        assert map_sftp_path(path, '/us_equity/', 'us_split').startswith('/us_equity/us_split/')
+
+    def test_missing_top_name_raises(self):
+        with pytest.raises(ValueError):
+            map_sftp_path('/unrelated/path/f.parquet', '/us_equity', 'us_dividend')
