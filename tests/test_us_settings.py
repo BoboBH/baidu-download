@@ -1,0 +1,62 @@
+"""US_* 美股数据pipeline配置的单元测试：默认值必须齐全（缺配置不报错）"""
+import pytest
+from src.config.settings import Settings, ConfigError
+
+BASE_ENV = {
+    'SFTP_HOST': '192.168.0.122',
+    'SFTP_PORT': '22',
+    'SFTP_USERNAME': 'sftp01',
+    'SFTP_PASSWORD': '123456',
+    'SFTP_REMOTE_PATH': '/sftp01/upload',
+    'DB_HOST': '127.0.0.1',
+    'DB_PORT': '3306',
+    'DB_USER': 'user',
+    'DB_PASSWORD': 'pwd',
+    'DB_NAME': 'testdb',
+}
+
+
+def make_settings(tmp_path, monkeypatch, extra=None, remove=()):
+    """用临时env文件构造Settings，隔离本机.env与已污染的os.environ"""
+    env = dict(BASE_ENV)
+    if extra:
+        env.update(extra)
+    for key in remove:
+        env.pop(key, None)
+
+    env['BAIDUPCS_GO_PATH'] = str(tmp_path / 'BaiduPCS-Go.exe')
+    env['TEMP_DIR'] = str(tmp_path / 'temp')
+    (tmp_path / 'BaiduPCS-Go.exe').write_text('dummy', encoding='utf-8')
+
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    for key in remove:
+        monkeypatch.delenv(key, raising=False)
+
+    env_file = tmp_path / 'test.env'
+    env_file.write_text('\n'.join(f'{k}={v}' for k, v in env.items()), encoding='utf-8')
+    return Settings(env_file=str(env_file))
+
+
+@pytest.mark.unit
+class TestUsSettingsDefaults:
+    def test_all_defaults_present(self, tmp_path, monkeypatch):
+        """9个US_*键全部有默认值：.env完全未配置时也不报错"""
+        s = make_settings(tmp_path, monkeypatch)
+        assert s.us_dividend_share_link == 'https://pan.baidu.com/s/1xmQKoCAye2OAl5vbC0aTWw'
+        assert s.us_dividend_share_code == 'ku6b'
+        assert s.us_split_share_link == 'https://pan.baidu.com/s/1ZDMEE4gwP6-Rdt7lxv819Q'
+        assert s.us_split_share_code == 'qcc7'
+        assert s.us_dividend_temp_dir == '/temp_us_dividend'
+        assert s.us_split_temp_dir == '/temp_us_split'
+        assert s.us_sftp_remote_path == '/us_equity'
+        assert s.us_window_past_months == 2
+        assert s.us_window_future_months == 2
+
+    def test_env_overrides(self, tmp_path, monkeypatch):
+        s = make_settings(tmp_path, monkeypatch, extra={'US_SFTP_REMOTE_PATH': '/other'})
+        assert s.us_sftp_remote_path == '/other'
+
+    def test_invalid_window_months_rejected(self, tmp_path, monkeypatch):
+        with pytest.raises(ConfigError):
+            make_settings(tmp_path, monkeypatch, extra={'US_WINDOW_PAST_MONTHS': '13'})

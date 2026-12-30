@@ -122,6 +122,17 @@ class Settings:
             if account.strip()
         ] if exclude_accounts_str else []
 
+        # 美股数据pipeline配置 (us_dividend / us_split)
+        self.us_dividend_share_link = os.getenv('US_DIVIDEND_SHARE_LINK', 'https://pan.baidu.com/s/1xmQKoCAye2OAl5vbC0aTWw')
+        self.us_dividend_share_code = os.getenv('US_DIVIDEND_SHARE_CODE', 'ku6b')
+        self.us_split_share_link = os.getenv('US_SPLIT_SHARE_LINK', 'https://pan.baidu.com/s/1ZDMEE4gwP6-Rdt7lxv819Q')
+        self.us_split_share_code = os.getenv('US_SPLIT_SHARE_CODE', 'qcc7')
+        self.us_dividend_temp_dir = os.getenv('US_DIVIDEND_TEMP_DIR', '/temp_us_dividend')
+        self.us_split_temp_dir = os.getenv('US_SPLIT_TEMP_DIR', '/temp_us_split')
+        self.us_sftp_remote_path = os.getenv('US_SFTP_REMOTE_PATH', '/us_equity')
+        self.us_window_past_months = self._get_int_env('US_WINDOW_PAST_MONTHS', default=2)
+        self.us_window_future_months = self._get_int_env('US_WINDOW_FUTURE_MONTHS', default=2)
+
         # 验证关键配置
         self._validate_config()
 
@@ -225,6 +236,10 @@ class Settings:
             ):
                 if not value:
                     raise ConfigError(f"{key} is required when WXCHAT_UPLOAD_TARGET is 'external'")
+
+        # 验证美股数据窗口月数
+        if not (0 <= self.us_window_past_months <= 12) or not (0 <= self.us_window_future_months <= 12):
+            raise ConfigError('US_WINDOW_PAST_MONTHS / US_WINDOW_FUTURE_MONTHS must be in [0, 12]')
 
     def _validate_feishu_config(self):
         """验证飞书配置的完整性（用于自动化模式）"""
