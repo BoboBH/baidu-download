@@ -3,7 +3,7 @@ import os
 from datetime import datetime
 import pytest
 
-from src.processor.us_data_processor import parse_ls_entries, month_in_window, window_months, map_sftp_path, build_transfer_chain
+from src.processor.us_data_processor import parse_ls_entries, month_in_window, window_months, map_sftp_path, build_transfer_chain, pair_files, locate_downloaded_dir
 
 
 @pytest.mark.unit
@@ -142,3 +142,33 @@ class TestBaiduClientListDirectory:
         canned = {'stdout': '获取目录下的文件列表: 遇到错误, 代码: -7', 'stderr': '', 'returncode': 1}
         monkeypatch.setattr(client, '_run_command', lambda args: canned)
         assert client.list_directory('/nope') == []
+
+
+@pytest.mark.unit
+class TestDownloadPairing:
+    def test_locate_downloaded_dir(self, tmp_path):
+        """复刻BaiduPCS-Go落盘结构: <savedir>/<uid_用户名>/<目录basename>/..."""
+        month_root = tmp_path / '901741041_Bobo_Huang123' / 'month=12' / 'day=30'
+        month_root.mkdir(parents=True)
+        (month_root / '20261230.parquet').write_bytes(b'x')
+        found = locate_downloaded_dir(str(tmp_path), 'month=12')
+        assert found is not None
+        assert os.path.basename(found) == 'month=12'
+
+    def test_locate_missing_returns_none(self, tmp_path):
+        assert locate_downloaded_dir(str(tmp_path), 'month=99') is None
+
+    def test_pair_files(self, tmp_path):
+        month_root = tmp_path / 'month=02' / 'day=08'
+        month_root.mkdir(parents=True)
+        (month_root / '20270208.parquet').write_bytes(b'x')
+        (tmp_path / 'month=02' / 'day=09').mkdir()
+        (tmp_path / 'month=02' / 'day=09' / '20270209.parquet').write_bytes(b'y')
+        pairs = pair_files(str(tmp_path / 'month=02'), '/temp_us_split/us_split/year=2027/month=02')
+        normalized = sorted((local, netdisk) for local, netdisk in pairs)
+        assert normalized == [
+            (os.path.join(str(tmp_path), 'month=02', 'day=08', '20270208.parquet'),
+             '/temp_us_split/us_split/year=2027/month=02/day=08/20270208.parquet'),
+            (os.path.join(str(tmp_path), 'month=02', 'day=09', '20270209.parquet'),
+             '/temp_us_split/us_split/year=2027/month=02/day=09/20270209.parquet'),
+        ]

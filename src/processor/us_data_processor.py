@@ -108,3 +108,26 @@ def build_transfer_chain(temp_dir_name: str, clean_link: str, code: str) -> List
     else:
         chain.append(['transfer', clean_link])
     return chain
+
+
+def locate_downloaded_dir(dl_root: str, dir_basename: str) -> Optional[str]:
+    """在下载落盘目录中定位名为 dir_basename 的目录
+    BaiduPCS-Go 整目录下载落盘为 <savedir>/<uid_用户名>/<目录basename>/...
+    """
+    if not os.path.isdir(dl_root):
+        return None
+    for root, _dirs, _files in os.walk(dl_root):
+        if os.path.basename(root.rstrip('\\/')) == dir_basename:
+            return root
+    return None
+
+
+def pair_files(local_month_root: str, netdisk_month_dir: str) -> List[Tuple[str, str]]:
+    """本地月目录树 → [(本地文件路径, 对应网盘文件路径)]，结构与网盘一致"""
+    pairs = []
+    for root, _dirs, files in os.walk(local_month_root):
+        for f in files:
+            local_path = os.path.join(root, f)
+            rel = os.path.relpath(local_path, local_month_root).replace('\\', '/')
+            pairs.append((local_path, f"{netdisk_month_dir.rstrip('/')}/{rel}"))
+    return pairs
