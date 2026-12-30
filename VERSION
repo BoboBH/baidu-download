@@ -1,11 +1,19 @@
 MAJOR_VERSION=1
 MINOR_VERSION=10
-PATCH_VERSION=0
-VERSION_STRING="v1.10.0"
+PATCH_VERSION=1
+VERSION_STRING="v1.10.1"
 BUILD_DATE="2026-12-30"
-BUILD_TIME="17:00"
+BUILD_TIME="17:25"
 
 # 版本历史:
+# v1.10.1 (2026-12-30) - 美股pipeline独立SFTP配置
+#   - 🔧 配置结构调整：US_SFTP_REMOTE_PATH 替换为每个pipeline独立的SFTP五件套
+#     US_DIVIDEND_SFTP_HOST/PORT/USERNAME/PASSWORD/REMOTE_PATH
+#     US_SPLIT_SFTP_HOST/PORT/USERNAME/PASSWORD/REMOTE_PATH
+#   - ✨ 凭据缺省回落主SFTP_*（零配置行为与v1.10.0实测一致）；REMOTE_PATH默认/sftp01/us_equity
+#   - ✨ 两个pipeline可分别指向不同SFTP服务器/目录，互不影响
+#   - ✅ 重跑实测：--us-split 74/74 上传成功
+#
 # v1.10.0 (2026-12-30) - 美股数据双pipeline（us_dividend / us_split）
 #   - 🎉 新功能：两个独立pipeline，main.py --us-dividend / --us-split 触发
 #   - ✨ 流程：分享转存到个人盘独立temp目录（rm→mkdir→cd→transfer命令链，复用生产模式）

@@ -129,7 +129,18 @@ class Settings:
         self.us_split_share_code = os.getenv('US_SPLIT_SHARE_CODE', 'qcc7')
         self.us_dividend_temp_dir = os.getenv('US_DIVIDEND_TEMP_DIR', '/temp_us_dividend')
         self.us_split_temp_dir = os.getenv('US_SPLIT_TEMP_DIR', '/temp_us_split')
-        self.us_sftp_remote_path = os.getenv('US_SFTP_REMOTE_PATH', '/sftp01/us_equity')
+        # 每个pipeline独立的SFTP配置（缺省回落到主SFTP_*凭据 + /sftp01/us_equity，
+        # 需要指向不同服务器/目录时在.env覆盖对应键即可）
+        self.us_dividend_sftp_host = os.getenv('US_DIVIDEND_SFTP_HOST', '') or self.sftp_host
+        self.us_dividend_sftp_port = self._get_int_env('US_DIVIDEND_SFTP_PORT', default=0) or self.sftp_port
+        self.us_dividend_sftp_username = os.getenv('US_DIVIDEND_SFTP_USERNAME', '') or self.sftp_username
+        self.us_dividend_sftp_password = os.getenv('US_DIVIDEND_SFTP_PASSWORD', '') or self.sftp_password
+        self.us_dividend_sftp_remote_path = os.getenv('US_DIVIDEND_SFTP_REMOTE_PATH', '/sftp01/us_equity')
+        self.us_split_sftp_host = os.getenv('US_SPLIT_SFTP_HOST', '') or self.sftp_host
+        self.us_split_sftp_port = self._get_int_env('US_SPLIT_SFTP_PORT', default=0) or self.sftp_port
+        self.us_split_sftp_username = os.getenv('US_SPLIT_SFTP_USERNAME', '') or self.sftp_username
+        self.us_split_sftp_password = os.getenv('US_SPLIT_SFTP_PASSWORD', '') or self.sftp_password
+        self.us_split_sftp_remote_path = os.getenv('US_SPLIT_SFTP_REMOTE_PATH', '/sftp01/us_equity')
         self.us_window_past_months = self._get_int_env('US_WINDOW_PAST_MONTHS', default=2)
         self.us_window_future_months = self._get_int_env('US_WINDOW_FUTURE_MONTHS', default=2)
 

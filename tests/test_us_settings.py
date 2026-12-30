@@ -49,13 +49,33 @@ class TestUsSettingsDefaults:
         assert s.us_split_share_code == 'qcc7'
         assert s.us_dividend_temp_dir == '/temp_us_dividend'
         assert s.us_split_temp_dir == '/temp_us_split'
-        assert s.us_sftp_remote_path == '/sftp01/us_equity'
+        # 每个pipeline独立SFTP配置：缺省回落到主SFTP_*凭据
+        assert s.us_dividend_sftp_host == '192.168.0.122'
+        assert s.us_dividend_sftp_port == 22
+        assert s.us_dividend_sftp_username == 'sftp01'
+        assert s.us_dividend_sftp_password == '123456'
+        assert s.us_dividend_sftp_remote_path == '/sftp01/us_equity'
+        assert s.us_split_sftp_host == '192.168.0.122'
+        assert s.us_split_sftp_port == 22
+        assert s.us_split_sftp_username == 'sftp01'
+        assert s.us_split_sftp_password == '123456'
+        assert s.us_split_sftp_remote_path == '/sftp01/us_equity'
         assert s.us_window_past_months == 2
         assert s.us_window_future_months == 2
 
     def test_env_overrides(self, tmp_path, monkeypatch):
-        s = make_settings(tmp_path, monkeypatch, extra={'US_SFTP_REMOTE_PATH': '/other'})
-        assert s.us_sftp_remote_path == '/other'
+        """dividend覆盖SFTP不影响split（两pipeline独立）"""
+        s = make_settings(tmp_path, monkeypatch, extra={
+            'US_DIVIDEND_SFTP_HOST': 'other.host',
+            'US_DIVIDEND_SFTP_PORT': '2222',
+            'US_DIVIDEND_SFTP_REMOTE_PATH': '/other/path',
+        })
+        assert s.us_dividend_sftp_host == 'other.host'
+        assert s.us_dividend_sftp_port == 2222
+        assert s.us_dividend_sftp_remote_path == '/other/path'
+        assert s.us_split_sftp_host == '192.168.0.122'
+        assert s.us_split_sftp_port == 22
+        assert s.us_split_sftp_remote_path == '/sftp01/us_equity'
 
     def test_invalid_window_months_rejected(self, tmp_path, monkeypatch):
         with pytest.raises(ConfigError):

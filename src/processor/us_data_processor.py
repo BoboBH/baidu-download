@@ -186,12 +186,13 @@ class UsDataProcessor:
         if self._sftp_factory:
             return self._sftp_factory()
         from src.uploader.sftp_client import SFTPClient
+        prefix = f'us_{self.source}_sftp_'
         return SFTPClient(custom_config={
-            'host': self.settings.sftp_host,
-            'port': self.settings.sftp_port,
-            'username': self.settings.sftp_username,
-            'password': self.settings.sftp_password,
-            'remote_path': self.settings.us_sftp_remote_path,
+            'host': getattr(self.settings, prefix + 'host'),
+            'port': getattr(self.settings, prefix + 'port'),
+            'username': getattr(self.settings, prefix + 'username'),
+            'password': getattr(self.settings, prefix + 'password'),
+            'remote_path': getattr(self.settings, prefix + 'remote_path'),
         })
 
     def _get_notifier(self):
@@ -342,7 +343,8 @@ class UsDataProcessor:
         try:
             for local_path, netdisk_path in pairs:
                 try:
-                    remote_path = map_sftp_path(netdisk_path, self.settings.us_sftp_remote_path,
+                    sftp_base = getattr(self.settings, f'us_{self.source}_sftp_remote_path')
+                    remote_path = map_sftp_path(netdisk_path, sftp_base,
                                                 self.top_name)
                     remote_dir = os.path.dirname(remote_path)
                     if not sftp.create_directory(remote_dir):
