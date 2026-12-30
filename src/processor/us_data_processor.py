@@ -374,7 +374,7 @@ class UsDataProcessor:
     def _notify(self, result: UsPipelineResult):
         try:
             lines = [
-                f"## 📈 美股数据pipeline报告 - {self.source}",
+                f"## 📈 Foundry：美股数据pipeline报告 - {self.source}",
                 "",
                 f"- **转存**: {'✅ 成功' if result.transferred else '❌ 失败'}",
                 f"- **窗口**: {result.window_desc or 'N/A'}（{result.month_count} 个月分区）",
@@ -396,6 +396,6 @@ class UsDataProcessor:
                 lines.append("")
                 lines.append("### 🎉 全部成功")
             self._get_notifier().send_notification(
-                f"美股数据pipeline - {self.source}", "\n".join(lines))
+                f"Foundry：美股数据pipeline - {self.source}", "\n".join(lines))
         except Exception as e:
             logger.warning(f"[{self.source}] 钉钉报告发送失败: {e}")

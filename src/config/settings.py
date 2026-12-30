@@ -129,7 +129,7 @@ class Settings:
         self.us_split_share_code = os.getenv('US_SPLIT_SHARE_CODE', 'qcc7')
         self.us_dividend_temp_dir = os.getenv('US_DIVIDEND_TEMP_DIR', '/temp_us_dividend')
         self.us_split_temp_dir = os.getenv('US_SPLIT_TEMP_DIR', '/temp_us_split')
-        self.us_sftp_remote_path = os.getenv('US_SFTP_REMOTE_PATH', '/us_equity')
+        self.us_sftp_remote_path = os.getenv('US_SFTP_REMOTE_PATH', '/sftp01/us_equity')
         self.us_window_past_months = self._get_int_env('US_WINDOW_PAST_MONTHS', default=2)
         self.us_window_future_months = self._get_int_env('US_WINDOW_FUTURE_MONTHS', default=2)
 

@@ -49,7 +49,7 @@ class TestUsSettingsDefaults:
         assert s.us_split_share_code == 'qcc7'
         assert s.us_dividend_temp_dir == '/temp_us_dividend'
         assert s.us_split_temp_dir == '/temp_us_split'
-        assert s.us_sftp_remote_path == '/us_equity'
+        assert s.us_sftp_remote_path == '/sftp01/us_equity'
         assert s.us_window_past_months == 2
         assert s.us_window_future_months == 2
 

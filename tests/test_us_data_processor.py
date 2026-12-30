@@ -299,7 +299,7 @@ class TestUsDataProcessorOrchestration:
         assert result.success_files == 5
         assert result.failed_files == 0
         remotes = [r for _l, r in sftp.uploads]
-        assert all(r.startswith('/us_equity/us_dividend/year=') for r in remotes)
+        assert all(r.startswith('/sftp01/us_equity/us_dividend/year=') for r in remotes)
         assert any('/year=2027/month=01/' in r for r in remotes)
         # 本地临时下载目录已清理
         leftovers = [d for d in os.listdir(str(tmp_path / 'temp')) if d.startswith('us_dl_')]
